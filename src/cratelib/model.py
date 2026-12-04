@@ -9,6 +9,7 @@ positions on the way in and out (see :mod:`cratelib.offsets`).
 from __future__ import annotations
 
 import copy
+import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -76,6 +77,19 @@ class Key:
     minor: bool
 
 
+# A streaming service's entry, stored where a file path would be: "service:kind:id",
+# as Rekordbox stores SoundCloud ("soundcloud:tracks:1112985322") and Spotify
+# ("spotify:track:1jRIILpPBwSVssnrXGV5hS") tracks. Three parts, so neither a path
+# ("C:/…", "/…") nor a URL ("file://…") matches.
+_STREAM = re.compile(r"([A-Za-z][A-Za-z0-9_]+):[A-Za-z_]+:([^:/\\\s]+)")
+
+
+def parse_stream(location: str) -> tuple[str, str] | None:
+    """(service, its id for the track) for a streaming entry's location, else None."""
+    m = _STREAM.fullmatch(location)
+    return (m[1].lower(), m[2]) if m else None
+
+
 @dataclass
 class Track:
     id: str  # unique within one Library; readers use their source's own id
@@ -105,6 +119,11 @@ class Track:
     date_added: date | None = None
     cues: list[Cue] = field(default_factory=list)
     grid: list[TempoMarker] = field(default_factory=list)
+    # The track's id on streaming or store services, by service ("soundcloud",
+    # "spotify", ...): {"soundcloud": "1112985322"}. A streaming entry gets its own
+    # from its location; a file can say where it came from too, so a streaming entry
+    # and a downloaded copy of it can be matched.
+    stream_ids: dict[str, str] = field(default_factory=dict)
     # Format-specific extras that survive a conversion, e.g. "anlz": the path of
     # a Rekordbox analysis file whose waveforms can be reused.
     extra: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
@@ -112,6 +131,16 @@ class Track:
     # with the source's PathMap. Writers use it to find the file and to work out the
     # target's location for it.
     file: Path | None = field(default=None, compare=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if (stream := parse_stream(self.location)) is not None:
+            self.stream_ids.setdefault(*stream)
+
+    @property
+    def is_stream(self) -> bool:
+        """A streaming service's entry: no audio file anywhere, only the service's
+        track (``location`` is ``service:kind:id``)."""
+        return parse_stream(self.location) is not None
 
     @property
     def filename(self) -> str:
@@ -225,7 +254,8 @@ class Library:
     def merged(self, other: Library) -> Library:
         """A copy of this library with ``other``'s tracks and playlists added (a
         playlist of the same name, in the same folders, is replaced). A track this
-        library has already (the same file name and size) isn't added twice."""
+        library has already (the same file name and size, or the same id on a
+        streaming service) isn't added twice."""
         out = copy.deepcopy(self)
 
         def size(t: Track) -> int:
@@ -237,9 +267,12 @@ class Library:
                 return 0
 
         have = {(t.filename.lower(), size(t)): t.id for t in out.tracks.values()}
+        streams = {s: t.id for t in out.tracks.values() for s in t.stream_ids.items()}
         ids: dict[str, str] = {}
         for t in other.tracks.values():
             same = have.get((t.filename.lower(), size(t)))
+            if same is None:
+                same = next((streams[s] for s in t.stream_ids.items() if s in streams), None)
             if same is not None:
                 ids[t.id] = same
                 continue
@@ -261,6 +294,27 @@ class Library:
             out.playlists.graft(renumber(node))
         out.warnings += other.warnings
         return out
+
+    def without(self, track_ids: set[str]) -> Library:
+        """A copy without these tracks, in its playlists too. Tracks are shared with
+        this library, not copied."""
+
+        def prune(node: Playlist) -> Playlist:
+            return Playlist(
+                node.name,
+                None
+                if node.track_ids is None
+                else [i for i in node.track_ids if i not in track_ids],
+                [prune(c) for c in node.children],
+                node.is_crate,
+            )
+
+        return Library(
+            source=self.source,
+            tracks={tid: t for tid, t in self.tracks.items() if tid not in track_ids},
+            playlists=prune(self.playlists),
+            warnings=list(self.warnings),
+        )
 
     def summary(self) -> dict[str, int]:
         tracks = self.tracks.values()

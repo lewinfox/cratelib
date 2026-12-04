@@ -25,7 +25,17 @@ from .api import (
 )
 from .edit import Editor
 from .keys import KeyNotation
-from .model import Cue, CueRole, Format, Key, Library, Playlist, TempoMarker, Track
+from .model import (
+    Cue,
+    CueRole,
+    Format,
+    Key,
+    Library,
+    Playlist,
+    TempoMarker,
+    Track,
+    parse_stream,
+)
 from .offsets import Mp3Decoder
 from .paths import PathMap
 from .sources import (
@@ -67,6 +77,7 @@ __all__ = [
     "detect",
     "installed",
     "open",
+    "parse_stream",
     "read",
     "write",
 ]
