@@ -91,3 +91,35 @@ def test_read_master_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     ]
     assert "1 intelligent playlist(s) not converted." in library.warnings
     assert len(track.grid) == 1 and track.grid[0].bpm == 128
+
+
+def test_a_streaming_track_is_read_with_its_service_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rekordbox keeps a SoundCloud track's id where a file path would be."""
+    from pyrekordbox import Rekordbox6Database
+    from pyrekordbox.db6 import tables
+
+    import cratelib
+
+    root = _make_rekordbox_dir(tmp_path, monkeypatch)
+    db = Rekordbox6Database(path=root / "master.db", db_dir=root)
+    db.add(
+        tables.DjmdContent.create(
+            ID="9900", FolderPath="soundcloud:tracks:1112985322",
+            FileNameL="soundcloud:tracks:1112985322", Title="Untouched (Bootleg)",
+            Length=210, FileType=19, UUID="00000000-0000-0000-0000-000000009900",
+        )
+    )  # fmt: skip
+    db.add_to_playlist(db.get_playlist(Name="Friday").one(), "9900")
+    db.commit()
+    db.close()
+    db.engine.dispose()
+
+    library = cratelib.read(cratelib.RekordboxDb(root))
+    track = library.tracks["rbdb:9900"]
+    assert track.is_stream and track.stream_ids == {"soundcloud": "1112985322"}
+    assert track.file is None and track.duration_s == 210
+    assert track.id in next(p for _, p in library.playlists.walk() if p.name == "Friday").track_ids
+    demo = next(t for t in library.tracks.values() if t.title == "Demo Track 1")
+    assert not demo.is_stream and demo.stream_ids == {}

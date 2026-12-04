@@ -127,7 +127,7 @@ def read(
             raise TypeError(f"not a library source: {source!r}")
     for track in library.tracks.values():
         track.grid = gridlib.simplify(track.grid)
-        track.file = resolve(track.location)
+        track.file = None if track.is_stream else resolve(track.location)
     return library
 
 
@@ -241,6 +241,10 @@ def write(
         progress("Reading what's there already")
         library = read(target, paths, progress=progress).merged(library)
     library = copy.deepcopy(library)
+    # A streaming entry has no file, so no other program can play it from here:
+    # left out of every target (Rekordbox keeps its own; edit it with open()).
+    streams = {tid for tid, t in library.tracks.items() if t.is_stream}
+    library = library.without(streams)
     for track in library.tracks.values():
         if track.file is not None:
             track.location = paths.to_app(track.file)
@@ -255,6 +259,10 @@ def write(
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(target.path)
     result = WriteResult(warnings=list(library.warnings))
+    if streams:
+        result.warnings.append(
+            f"{len(streams)} streaming track(s) left out: there's no file to write."
+        )
     match target:
         case RekordboxXml():
             options = options or RekordboxXmlOptions()

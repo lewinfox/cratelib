@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from .model import normalise_path
+from .model import normalise_path, parse_stream
 
 
 def apply_rules(path: str, rules: list[tuple[str, str]]) -> str:
@@ -65,8 +65,10 @@ def infer_access_rules(
     """Guess file-access rules by looking for the tracks under the folders we can see.
 
     For ``C:/users/dj/Music/house/a.mp3`` and a root ``/home/me/Music`` holding
-    ``house/a.mp3``, the rule is ``C:/users/dj/Music => /home/me/Music``.
+    ``house/a.mp3``, the rule is ``C:/users/dj/Music => /home/me/Music``. Streaming
+    entries (no file to find) are left out.
     """
+    locations = [loc for loc in locations if parse_stream(loc) is None]
     step = max(1, len(locations) // sample)
     votes: dict[tuple[str, str], int] = {}
     for location in locations[::step]:
@@ -229,8 +231,10 @@ def discover(
     ``min_votes`` tracks agree on it (or, with none that well supported, one track
     whose name and size are unique). Then the next track still missing; when nothing
     more turns up, the search widens to the folders above those searched, never above
-    ``bounds``. Each folder is listed once. Returns ``paths`` with the rules found.
+    ``bounds``. Each folder is listed once. Streaming entries (no file to find) are
+    left out. Returns ``paths`` with the rules found.
     """
+    tracks = [t for t in tracks if parse_stream(t[0]) is None]
     mapping = dict((paths or PathMap()).mapping)
     index = _Index(progress)
     scopes = list(dict.fromkeys(e for p in start if (e := _existing(Path(p), bounds))))
